@@ -57,6 +57,11 @@ export const MODEL_PRICING: Record<string, { input: number; output: number }> = 
 'gemini-nano-banana-2.1-stable-1k': { input: 0.24, output: 0 },
 'gemini-nano-banana-2.1-stable-2k': { input: 0.26, output: 0 },
 'gemini-nano-banana-2.1-stable-4k': { input: 0.32, output: 0 },
+// gemini-nano-banana-3 稳定接口定价（新增 8K 档）
+'gemini-nano-banana-3-stable-1k': { input: 0.2, output: 0 },
+'gemini-nano-banana-3-stable-2k': { input: 0.24, output: 0 },
+'gemini-nano-banana-3-stable-4k': { input: 0.35, output: 0 },
+'gemini-nano-banana-3-stable-8k': { input: 0.68, output: 0 },
 // 视频生成模型
 'veo3.1': { input: 1.8, output: 0 }, // Google veo3.1模型
 'doubao-seedance-2-0-260128': { input: 7.5, output: 0 }, // 1.5积分/秒 * 默认5秒
@@ -104,6 +109,10 @@ note: '稳定接口：使用稳定优质接口全力维护',
 models: ['1k', '2k', '4k'],
 note: '稳定接口：使用稳定优质接口全力维护',
 },
+'gemini-nano-banana-3-stable': {
+models: ['1k', '2k', '4k', '8k'],
+note: '稳定接口：使用稳定优质接口全力维护，支持 1K/2K/4K/8K 四档输出',
+},
 };
 // 视频模型
 export const VIDEO_MODELS: string[] = ['veo3.1', 'doubao-seedance-2-0-260128'];
@@ -140,8 +149,8 @@ export function pointsForAmount(amount: number): number | null {
 export const IMAGE_RESOLUTIONS: Record<string, string[]> = {
   '1k': [
     '1024x1024', // 1:1
-    '1792x1024', // 16:9
-    '1024x1792', // 9:16
+    '1792x1008', // 16:9
+    '1008x1792', // 9:16
     '1360x1024', // 4:3
     '1024x1360', // 3:4
     '1536x1024', // 3:2
@@ -153,8 +162,8 @@ export const IMAGE_RESOLUTIONS: Record<string, string[]> = {
   ],
   '2k': [
     '2048x2048', // 1:1
-    '3584x2048', // 16:9
-    '2048x3584', // 9:16
+    '3584x2016', // 16:9
+    '2016x3584', // 9:16
     '2720x2048', // 4:3
     '2048x2720', // 3:4
     '3072x2048', // 3:2
@@ -166,8 +175,8 @@ export const IMAGE_RESOLUTIONS: Record<string, string[]> = {
   ],
   '4k': [
     '4096x4096', // 1:1
-    '7168x4096', // 16:9
-    '4096x7168', // 9:16
+    '7168x4032', // 16:9
+    '4032x7168', // 9:16
     '5440x4096', // 4:3
     '4096x5440', // 3:4
     '6144x4096', // 3:2
@@ -177,7 +186,104 @@ export const IMAGE_RESOLUTIONS: Record<string, string[]> = {
     '9536x4096', // 21:9
     '4096x9536', // 9:21
   ],
+  '8k': [
+    '7680x7680', // 1:1
+    '7680x4320', // 16:9
+    '4320x7680', // 9:16
+    '7680x5760', // 4:3
+    '5760x7680', // 3:4
+    '7680x5120', // 3:2
+    '5120x7680', // 2:3
+    '7680x6144', // 5:4
+    '6144x7680', // 4:5
+    '7680x3296', // 21:9
+    '3296x7680', // 9:21
+  ],
 };
+
+/**
+ * 绘图比例（顺序必须与 IMAGE_RESOLUTIONS 每档数组一一对应）
+ * 前端下拉、后端组装请求统一走这里，避免各处各写一套比例表导致 16:9/9:16 掉回 1:1
+ */
+export const ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9', '9:21'];
+
+/** 分辨率档位（模型名末尾后缀即档位） */
+export const RESOLUTION_TIERS = ['1k', '2k', '4k', '8k'];
+
+/** 找出与给定宽高比最接近的标准比例（用对数距离，横竖比例对称比较） */
+export function nearestAspect(ratio: number): string {
+  if (!isFinite(ratio) || ratio <= 0) return '1:1';
+  let best = '1:1';
+  let min = Infinity;
+  for (const r of ASPECT_RATIOS) {
+    const [w, h] = r.split(':').map(Number);
+    const diff = Math.abs(Math.log(ratio) - Math.log(w / h));
+    if (diff < min) { min = diff; best = r; }
+  }
+  return best;
+}
+
+/** 把各种写法（16:9、16x9、16/9、auto、空）归一化成标准比例，无法识别时返回 null */
+export function normalizeAspect(input?: string | null): string | null {
+  if (!input || typeof input !== 'string') return null;
+  const raw = input.trim().toLowerCase();
+  if (!raw || raw === 'auto' || raw === '默认' || raw === '默认自动') return null;
+  const direct = ASPECT_RATIOS.find(r => r === raw);
+  if (direct) return direct;
+  const m = raw.match(/^(\d+(?:\.\d+)?)\s*[:\/x×*]\s*(\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  return nearestAspect(parseFloat(m[1]) / parseFloat(m[2]));
+}
+
+/** 像素尺寸 → 标准比例（1024x1792 → 9:16） */
+export function aspectFromSize(size?: string | null): string | null {
+  if (!size || typeof size !== 'string') return null;
+  const m = size.trim().match(/^(\d+)\s*[x×]\s*(\d+)$/i);
+  if (!m) return null;
+  const w = parseInt(m[1], 10);
+  const h = parseInt(m[2], 10);
+  if (!w || !h) return null;
+  return nearestAspect(w / h);
+}
+
+/** 按档位 + 比例取该档位的标准像素尺寸 */
+export function sizeForAspect(tier: string, ratio: string): string {
+  const list = IMAGE_RESOLUTIONS[tier] || IMAGE_RESOLUTIONS['1k'];
+  const i = ASPECT_RATIOS.indexOf(ratio);
+  return (i > -1 && list[i]) ? list[i] : (list[0] || '1024x1024');
+}
+
+/** 按档位 + 比例取像素尺寸，并限制最长边（缩小时保持比例，宽高对齐 16 的倍数） */
+export function fitSizeForAspect(tier: string, ratio: string, maxSide: number): string {
+  const base = sizeForAspect(tier, ratio);
+  const [w, h] = base.split('x').map(Number);
+  if (!w || !h) return base;
+  const long = Math.max(w, h);
+  if (!maxSide || long <= maxSide) return `${w}x${h}`;
+  const align16 = (v: number) => Math.max(16, Math.round(v / 16) * 16);
+  const [rw, rh] = ratio.split(':').map(Number);
+  if (rw >= rh) return `${align16(maxSide)}x${align16((maxSide * rh) / rw)}`;
+  return `${align16((maxSide * rw) / rh)}x${align16(maxSide)}`;
+}
+
+/** 宽高对齐 16 的倍数，并限制最长边（仅用于参考图原始尺寸这类任意尺寸） */
+export function alignPixelSize(size: string, maxSide = 3840): string {
+  const m = String(size || '').trim().match(/^(\d+)\s*[x×]\s*(\d+)$/i);
+  if (!m) return '1024x1024';
+  let width = parseInt(m[1], 10);
+  let height = parseInt(m[2], 10);
+  if (!width || !height) return '1024x1024';
+  const align16 = (v: number) => Math.max(16, Math.ceil(v / 16) * 16);
+  width = align16(width);
+  height = align16(height);
+  const long = Math.max(width, height);
+  if (maxSide && long > maxSide) {
+    const scale = maxSide / long;
+    width = align16(Math.floor(width * scale));
+    height = align16(Math.floor(height * scale));
+  }
+  return `${width}x${height}`;
+}
 // 绘图预设提示词，管理员可以在这里修改、增加、删除预设
 export const IMAGE_PRESETS = [
   {

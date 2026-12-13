@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useRef } from 'react';
 import Navbar from '@/components/Navbar';
-import { IMAGE_MODELS, IMAGE_RESOLUTIONS, MODEL_PRICING, IMAGE_PRESETS, VIDEO_MODELS, RECHARGE_TIERS, PAYMENT_QRCODE } from '@/lib/config';
+import { IMAGE_MODELS, MODEL_PRICING, IMAGE_PRESETS, VIDEO_MODELS, RECHARGE_TIERS, PAYMENT_QRCODE, normalizeAspect, aspectFromSize, sizeForAspect, nearestAspect } from '@/lib/config';
 import { awaitImageTask } from '@/lib/image-task-client';
 
 type TabType = 'image' | 'video' | 'profile';
@@ -307,34 +307,9 @@ export default function HomePage() {
           try {
             const { userId: taskUserId, provider: taskProvider, model: taskModel, resolution: taskResolution, aspectRatio: taskAspectRatio, count: taskCount, referenceImages: taskRefImages } = task.params!;
             const fullModel = `${taskProvider}-${taskModel}`;
-            let finalAspectRatio = taskAspectRatio;
-            if (taskAspectRatio === 'auto' && taskRefImages.length > 0) {
-              const firstImg = taskRefImages[0];
-              const imgRatio = firstImg.width / firstImg.height;
-              const ratios = [
-                { ratio: 1/1, value: '1:1' },
-                { ratio: 16/9, value: '16:9' },
-                { ratio: 9/16, value: '9:16' },
-                { ratio: 4/3, value: '4:3' },
-                { ratio: 3/4, value: '3:4' },
-                { ratio: 3/2, value: '3:2' },
-                { ratio: 2/3, value: '2:3' },
-                { ratio: 5/4, value: '5:4' },
-                { ratio: 4/5, value: '4:5' },
-                { ratio: 21/9, value: '21:9' },
-                { ratio: 9/21, value: '9:21' },
-              ];
-              let bestMatch = '1:1';
-              let minDiff = Infinity;
-              for (const r of ratios) {
-                const diff = Math.abs(imgRatio - r.ratio);
-                if (diff < minDiff) {
-                  minDiff = diff;
-                  bestMatch = r.value;
-                }
-              }
-              finalAspectRatio = bestMatch;
-            }
+            let finalAspectRatio = normalizeAspect(taskAspectRatio)
+              || (taskRefImages.length > 0 ? aspectFromSize(`${taskRefImages[0].width}x${taskRefImages[0].height}`) : null)
+              || '1:1';
             const body: any = {
               userId: taskUserId,
               model: fullModel,
@@ -427,43 +402,24 @@ export default function HomePage() {
   }, [activeTab, profileUserId]);
 
   // ==================== 绘图模块函数 ====================
+  // 比例 → 尺寸统一走 lib/config 里的标准比例表：
+  // 旧实现用「像素比例近似匹配」，1792x1024 的宽高比是 1.75，和 16:9 的 1.777 差 0.028 > 0.01，
+  // 匹配不到就掉回数组第一项 1024x1024，于是 16:9 出图变成 1:1。
   const getResolutionByAspect = (currentModel: string, ratio: string, referenceImages: {width: number, height: number}[], currentProvider?: string) => {
-    if (ratio === 'auto') {
+    const tier = currentModel || '1k';
+    if (!ratio || ratio === 'auto') {
       // gpt-image-2（含稳定接口）支持任意尺寸：默认自动比例 + 有参考图时，直接使用参考图的原始尺寸
       if ((currentProvider === 'gpt-image-2' || currentProvider === 'gpt-image-2-stable' || currentProvider === 'gpt-image-2.5-sunburst' || currentProvider === 'gpt-image-2.6-sunburst') && referenceImages.length > 0) {
         const firstImg = referenceImages[0];
         return `${firstImg.width}x${firstImg.height}`;
       }
-      const resolutions = IMAGE_RESOLUTIONS[currentModel] || [];
       if (referenceImages.length > 0) {
         const firstImg = referenceImages[0];
-        const imgRatio = firstImg.width / firstImg.height;
-        for (const res of resolutions) {
-          const [w, h] = res.split('x').map(Number);
-          const resRatio = w / h;
-          if (Math.abs(imgRatio - resRatio) < 0.1) {
-            return res;
-          }
-        }
+        return sizeForAspect(tier, nearestAspect(firstImg.width / firstImg.height));
       }
-      return resolutions[0] || '1024x1024';
+      return sizeForAspect(tier, '1:1');
     }
-    const resolutions = IMAGE_RESOLUTIONS[currentModel] || [];
-    for (const res of resolutions) {
-      const [w, h] = res.split('x').map(Number);
-      if (ratio === '1:1' && w === h) return res;
-      if (ratio === '16:9' && Math.abs(w/h - 16/9) < 0.01) return res;
-      if (ratio === '9:16' && Math.abs(w/h - 9/16) < 0.01) return res;
-      if (ratio === '4:3' && Math.abs(w/h - 4/3) < 0.01) return res;
-      if (ratio === '3:4' && Math.abs(w/h - 3/4) < 0.01) return res;
-      if (ratio === '3:2' && Math.abs(w/h - 3/2) < 0.01) return res;
-      if (ratio === '2:3' && Math.abs(w/h - 2/3) < 0.01) return res;
-      if (ratio === '5:4' && Math.abs(w/h - 5/4) < 0.01) return res;
-      if (ratio === '4:5' && Math.abs(w/h - 4/5) < 0.01) return res;
-      if (ratio === '21:9' && Math.abs(w/h - 21/9) < 0.01) return res;
-      if (ratio === '9:21' && Math.abs(w/h - 9/21) < 0.01) return res;
-    }
-    return resolutions[0] || '1024x1024';
+    return sizeForAspect(tier, normalizeAspect(ratio) || '1:1');
   };
 
   const handleSingleImageDownload = async (url: string, index: number) => {
@@ -596,34 +552,10 @@ export default function HomePage() {
     (async () => {
       try {
         const fullModel = `${provider}-${model}`;
-        let finalAspectRatio = aspectRatio;
-        if (aspectRatio === 'auto' && referenceImages.length > 0) {
-          const firstImg = referenceImages[0];
-          const imgRatio = firstImg.width / firstImg.height;
-          const ratios = [
-            { ratio: 1/1, value: '1:1' },
-            { ratio: 16/9, value: '16:9' },
-            { ratio: 9/16, value: '9:16' },
-            { ratio: 4/3, value: '4:3' },
-            { ratio: 3/4, value: '3:4' },
-            { ratio: 3/2, value: '3:2' },
-            { ratio: 2/3, value: '2:3' },
-            { ratio: 5/4, value: '5:4' },
-            { ratio: 4/5, value: '4:5' },
-            { ratio: 21/9, value: '21:9' },
-            { ratio: 9/21, value: '9:21' },
-          ];
-          let bestMatch = '1:1';
-          let minDiff = Infinity;
-          for (const r of ratios) {
-            const diff = Math.abs(imgRatio - r.ratio);
-            if (diff < minDiff) {
-              minDiff = diff;
-              bestMatch = r.value;
-            }
-          }
-          finalAspectRatio = bestMatch;
-        }
+        // 比例统一归一化：手选的比例直接标准化，默认自动则按参考图比例推导，最后兜底 1:1
+        const finalAspectRatio = normalizeAspect(aspectRatio)
+          || (referenceImages.length > 0 ? aspectFromSize(`${referenceImages[0].width}x${referenceImages[0].height}`) : null)
+          || '1:1';
         const body: any = {
           userId: imageUserId,
           model: fullModel,
@@ -1027,7 +959,7 @@ export default function HomePage() {
                       >
                         {Object.keys(IMAGE_MODELS).map(p => (
                           <option key={p} value={p}>
-                            {p === 'gpt-image-2-stable' ? 'gpt-image-2（稳定接口）' : p === 'gpt-image-2.5-sunburst-stable' ? 'gpt-image-2.5-sunburst（稳定接口）' : p === 'nano-banana-2-stable' ? 'nano-banana-2（稳定接口）' : p === 'gpt-image-2.6-sunburst-stable' ? 'gpt-image-2.6-sunburst（稳定接口）' : p === 'gemini-nano-banana-2.1-stable' ? 'gemini-nano-banana-2.1（稳定接口）' : p}
+                            {p === 'gpt-image-2-stable' ? 'gpt-image-2（稳定接口）' : p === 'gpt-image-2.5-sunburst-stable' ? 'gpt-image-2.5-sunburst（稳定接口）' : p === 'nano-banana-2-stable' ? 'nano-banana-2（稳定接口）' : p === 'gpt-image-2.6-sunburst-stable' ? 'gpt-image-2.6-sunburst（稳定接口）' : p === 'gemini-nano-banana-2.1-stable' ? 'gemini-nano-banana-2.1（稳定接口）' : p === 'gemini-nano-banana-3-stable' ? 'gemini-nano-banana-3（稳定接口）' : p}
                           </option>
                         ))}
                       </select>

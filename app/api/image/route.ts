@@ -1,7 +1,17 @@
 import { NextResponse } from 'next/server';
 import { proxyApiRequestWithKey } from '@/lib/api-proxy';
 import { getUserPoints } from '@/lib/db';
-import { MODEL_PRICING, STABLE_API, MAIN_API, BACKUP_API } from '@/lib/config';
+import {
+  MODEL_PRICING,
+  STABLE_API,
+  MAIN_API,
+  BACKUP_API,
+  RESOLUTION_TIERS,
+  normalizeAspect,
+  aspectFromSize,
+  fitSizeForAspect,
+  alignPixelSize,
+} from '@/lib/config';
 import { extractImageUrlsFromTask } from '@/lib/image-task-client';
 import { getSessionUserId } from '@/lib/session';
 
@@ -65,27 +75,29 @@ async function submitAsyncImageTask(body: any, customApiKey?: string): Promise<S
   return null;
 }
 
-const SIZE_SUFFIXES = ['1k', '2k', '4k'];
+const SIZE_SUFFIXES = RESOLUTION_TIERS;
+// 上游允许的最长边（宽高需为 16 的倍数），所有尺寸最终都收敛到这个范围内
+const MAX_SIDE = 3840;
 
-const validateAndFixSize = (size: string): string => {
-  if (!size || typeof size !== 'string') return '1024x1024';
-  const parts = size.split('x');
-  if (parts.length !== 2) return '1024x1024';
-  let width = parseInt(parts[0], 10);
-  let height = parseInt(parts[1], 10);
-  if (isNaN(width) || isNaN(height) || width <= 0 || height <= 0) return '1024x1024';
-  const alignTo16 = (val: number) => Math.ceil(val / 16) * 16;
-  width = alignTo16(width);
-  height = alignTo16(height);
-  const maxSide = 3840;
-  const max = Math.max(width, height);
-  if (max > maxSide) {
-    const scale = maxSide / max;
-    width = alignTo16(Math.floor(width * scale));
-    height = alignTo16(Math.floor(height * scale));
-  }
-  return `${width}x${height}`;
-};
+/**
+ * 模型名末尾的 1k/2k/4k/8k 既是本站分辨率档位，也是计费档位
+ * 例：gpt-image-2.6-sunburst-stable-4k → 4k；gemini-nano-banana-3-stable-8k → 8k
+ */
+function tierFromModel(model: string): string {
+  const last = (model.split('-').pop() || '').toLowerCase();
+  return SIZE_SUFFIXES.indexOf(last) > -1 ? last : '1k';
+}
+
+/**
+ * 统一解析出图比例：优先用前端选中的比例，其次从像素尺寸反推，最后才退回 1:1。
+ * 之前的版本只把比例塞进 size（甚至 nano/gemini 系列完全没传比例），
+ * 上游读不到比例就按默认 1:1 出图，这就是 9:16 / 16:9 出方图的根因。
+ */
+function resolveAspectRatio(aspectRatio: unknown, rawSize: unknown): string {
+  return normalizeAspect(typeof aspectRatio === 'string' ? aspectRatio : null)
+    || aspectFromSize(typeof rawSize === 'string' ? rawSize : null)
+    || '1:1';
+}
 
 export async function POST(request: Request) {
   try {
@@ -105,9 +117,14 @@ export async function POST(request: Request) {
     const effectiveN = (image && image.length > 1) ? 1 : n;
     const isStableApi = model.includes('-stable-');
     const isGptImage2 = model.startsWith('gpt-image-2');
-    const size = (isGptImage2 && useReferenceSize && referenceCount > 0)
-      ? (rawSize || '1024x1024')
-      : validateAndFixSize(rawSize);
+    // 档位（1k/2k/4k/8k）与比例（16:9、9:16…）都从模型名/请求里解析，服务端只认自己算出来的值
+    const tier = tierFromModel(model);
+    const aspect = resolveAspectRatio(aspectRatio, rawSize);
+    const useRefSize = isGptImage2 && !!useReferenceSize && referenceCount > 0
+      && typeof rawSize === 'string' && /^\d+\s*[x×]\s*\d+$/i.test(rawSize.trim());
+    const size = useRefSize
+      ? alignPixelSize(rawSize, MAX_SIDE)
+      : fitSizeForAspect(tier, aspect, MAX_SIDE);
 
     let userPoints = 0;
     try {
@@ -131,40 +148,35 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `积分不足，需要${totalPrice.toFixed(2)}积分，当前${userPoints.toFixed(2)}` });
     }
 
-    const parts = model.split('-');
     let apiModel = model;
     if (isStableApi) {
       apiModel = model.replace('-stable-', '-');
     }
-    // 剥掉模型名末尾所有分辨率后缀（1k/2k/4k，重复的也一并清掉），得到基础模型名
+    // 剥掉模型名末尾所有分辨率后缀（1k/2k/4k/8k，重复的也一并清掉），得到基础模型名
     let baseParts = apiModel.split('-');
     while (baseParts.length > 1 && SIZE_SUFFIXES.indexOf(baseParts[baseParts.length - 1]) > -1) {
       baseParts = baseParts.slice(0, -1);
     }
-    // 1k / 2k / 4k 只是本站的选择与计费档位，发给上游的模型名一律只用基础名，不带任何分辨率后缀
-    // 分辨率由 size（gpt-image 系列）或 image_size（nano-banana 系列）传
+    // 1k / 2k / 4k / 8k 只是本站的选择与计费档位，发给上游的模型名一律只用基础名
+    // 分辨率档位走 image_size，出图比例走 size + aspect_ratio
     apiModel = baseParts.join('-');
 
     let requestBody: any = {
       model: apiModel,
       prompt,
       n: effectiveN,
+      size,
+      aspect_ratio: aspect,
+      image_size: tier.toUpperCase(),
     };
 
     // nano-banana 系列：统一映射到 Gemini 图像模型；gemini-nano-banana 系列：直接使用上游同名模型
-    // 两者都通过 image_size / aspect_ratio 传参
     if (apiModel.startsWith('nano-banana') || apiModel.startsWith('gemini-nano-banana')) {
       if (apiModel.startsWith('nano-banana')) {
         apiModel = 'gemini-3.1-flash-image-preview';
       }
       requestBody.model = apiModel;
-      const imageSize = parts[parts.length - 1].toUpperCase();
-      requestBody.image_size = imageSize;
-      if (aspectRatio && aspectRatio !== 'auto') {
-        requestBody.aspect_ratio = aspectRatio;
-      }
     } else {
-      requestBody.size = size;
       requestBody.response_format = 'url';
     }
 

@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
-import { IMAGE_MODELS, IMAGE_RESOLUTIONS, MODEL_PRICING, IMAGE_PRESETS } from '@/lib/config';
+import { IMAGE_MODELS, MODEL_PRICING, IMAGE_PRESETS, normalizeAspect, aspectFromSize, sizeForAspect, nearestAspect } from '@/lib/config';
 import { isInPhotoshopPlugin, capturePSLayer, sendToPhotoshop, registerPSRequestHandler, initPSPluginBridge } from '@/lib/psPlugin';
 import { awaitImageTask } from '@/lib/image-task-client';
 import Navbar from '@/components/Navbar';
@@ -194,14 +194,16 @@ const calculateReferenceImageSize = (width: number, height: number, maxSide = 38
 };
 
 const getResolutionByAspect = (currentModel: string, ratio: string, refImgs: {width: number, height: number}[], currentProvider?: string) => {
-  if (ratio === 'auto') {
+  const tier = currentModel || '1k';
+  if (!ratio || ratio === 'auto') {
     if ((currentProvider === 'gpt-image-2' || currentProvider === 'gpt-image-2-stable') && refImgs.length > 0) return `${refImgs[0].width}x${refImgs[0].height}`;
-    if (refImgs.length > 0) { const { width, height } = calculateReferenceImageSize(refImgs[0].width, refImgs[0].height, 3840); return `${width}x${height}`; }
-    const r = IMAGE_RESOLUTIONS[currentModel] || []; return r[0] || '1024x1024';
+    if (refImgs.length > 0) {
+      const { width, height } = calculateReferenceImageSize(refImgs[0].width, refImgs[0].height, 3840);
+      return sizeForAspect(tier, nearestAspect(width / height));
+    }
+    return sizeForAspect(tier, '1:1');
   }
-  const r = IMAGE_RESOLUTIONS[currentModel] || [];
-  const M: Record<string, number> = { '1:1':0,'16:9':1,'9:16':2,'4:3':3,'3:4':4,'3:2':5,'2:3':6,'5:4':7,'4:5':8,'21:9':9,'9:21':10 };
-  const i = M[ratio]; if (i !== undefined && r[i]) return r[i]; return r[0] || '1024x1024';
+  return sizeForAspect(tier, normalizeAspect(ratio) || '1:1');
 };
 
 const handleSingleDownload = async (url: string, index: number) => {
@@ -301,13 +303,9 @@ const handleSubmit = async (e: any) => {
   (async () => {
     try {
       const fm = `${provider}-${model}`;
-      let far = aspectRatio;
-      if (aspectRatio === 'auto' && referenceImages.length > 0) {
-        const ir = referenceImages[0].width / referenceImages[0].height; let bm='1:1'; let md=Infinity;
-        const rs=[{r:1/1,v:'1:1'},{r:16/9,v:'16:9'},{r:9/16,v:'9:16'},{r:4/3,v:'4:3'},{r:3/4,v:'3:4'},{r:3/2,v:'3:2'},{r:2/3,v:'2:3'},{r:5/4,v:'5:4'},{r:4/5,v:'4:5'},{r:21/9,v:'21:9'},{r:9/21,v:'9:21'}];
-        for(const x of rs){const d=Math.abs(ir-x.r);if(d<md){md=d;bm=x.v;}}
-        far=bm;
-      }
+      const far = normalizeAspect(aspectRatio)
+        || (referenceImages.length > 0 ? aspectFromSize(`${referenceImages[0].width}x${referenceImages[0].height}`) : null)
+        || '1:1';
       const fs = getResolutionByAspect(model, aspectRatio, referenceImages, provider);
       const body: any = { userId, model: fm, prompt, size: fs, aspectRatio: far, n: count };
       if (referenceImages.length > 0) body.image = referenceImages.map(i => i.url);
@@ -347,7 +345,7 @@ return (
 <div className="space-y-4">
 <div><label className="block text-xs font-medium text-gray-500 mb-2">模型厂商</label>
 <select value={provider} onChange={e=>setProvider(e.target.value)} className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent">
-{Object.keys(IMAGE_MODELS).map(p=>(<option key={p} value={p}>{p==='gpt-image-2-stable'?'gpt-image-2（稳定接口）':p==='nano-banana-2-stable'?'nano-banana-2（稳定接口）':p==='gpt-image-2.6-sunburst-stable'?'gpt-image-2.6-sunburst（稳定接口）':p==='gemini-nano-banana-2.1-stable'?'gemini-nano-banana-2.1（稳定接口）':p}</option>))}
+{Object.keys(IMAGE_MODELS).map(p=>(<option key={p} value={p}>{p==='gpt-image-2-stable'?'gpt-image-2（稳定接口）':p==='nano-banana-2-stable'?'nano-banana-2（稳定接口）':p==='gpt-image-2.6-sunburst-stable'?'gpt-image-2.6-sunburst（稳定接口）':p==='gemini-nano-banana-2.1-stable'?'gemini-nano-banana-2.1（稳定接口）':p==='gemini-nano-banana-3-stable'?'gemini-nano-banana-3（稳定接口）':p}</option>))}
 </select></div>
 <div><label className="block text-xs font-medium text-gray-500 mb-2">模型</label>
 <select value={model} onChange={e=>setModel(e.target.value)} className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent">
