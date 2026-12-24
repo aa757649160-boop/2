@@ -379,9 +379,13 @@ export async function adjustStudioPoints(
       RETURNING points
     `;
     if (!rows[0]) return { ok: false, balance: 0 };
+    // point_deductions 以「退回积分」前缀识别退款流水，正数调整必须带此前缀，否则会被当成消费记录
+    const desc = d > 0
+      ? (description.startsWith('退回积分') ? description : `退回积分：${description}`)
+      : description;
     await tx`
       INSERT INTO point_deductions (user_id, amount, description)
-      VALUES (${userId}, ${Math.abs(d)}, ${description})
+      VALUES (${userId}, ${Math.abs(d)}, ${desc})
     `;
     return { ok: true, balance: Number(rows[0].points) };
   });

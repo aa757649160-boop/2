@@ -1,4 +1,4 @@
-﻿// 主API和备用API的基础URL
+// 主API和备用API的基础URL
 export const MAIN_API_BASE_URL = 'https://ai.comfly.org';
 export const BACKUP_API_BASE_URL = 'https://grsaapi.com';
 // 收款码图片路径
@@ -87,15 +87,15 @@ models: ['1k', '2k', '4k'],
 },
 'gpt-image-2-stable': {
 models: ['1k', '2k', '4k'],
-note: '稳定接口：提示稳定分组消耗巨大可用正常分组出图后用稳定分组放大,每多一张参考图积分多0.01',
+note: '稳定接口：提示稳定分组消耗巨大可用正常分组出图后用稳定分组放大,参考图不额外加收积分',
 },
 'gpt-image-2.5-sunburst-stable': {
 models: ['1k', '2k', '4k'],
-note: '稳定接口：提示稳定分组消耗巨大可用正常分组出图后用稳定分组放大,每多一张参考图积分多0.01',
+note: '稳定接口：提示稳定分组消耗巨大可用正常分组出图后用稳定分组放大,参考图不额外加收积分',
 },
 'gpt-image-2.6-sunburst-stable': {
 models: ['1k', '2k', '4k'],
-note: '稳定接口：提示稳定分组消耗巨大可用正常分组出图后用稳定分组放大,每多一张参考图积分多0.01',
+note: '稳定接口：提示稳定分组消耗巨大可用正常分组出图后用稳定分组放大,参考图不额外加收积分',
 },
 'nano-banana-2': {
 models: ['1k', '2k', '4k'],

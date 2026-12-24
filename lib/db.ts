@@ -127,25 +127,43 @@ export async function updateUserPoints(userId: string, points: number) {
   `;
 }
 
-// 扣减用户积分 - 修复：返回boolean，匹配原来的接口调用，新增description参数记录扣费内容
+// 扣减用户积分：原子扣减 + 写扣费记录，余额不足返回 false
+// 用单条 UPDATE ... WHERE points >= amount 完成校验与扣减，避免并发请求同时通过余额检查导致扣成负数
 export async function deductUserPoints(userId: string, points: number, description: string) {
-  const currentPoints = await getUserPoints(userId);
+  const amount = Math.round((Number(points) || 0) * 10000) / 10000;
+  if (!(amount > 0)) return true;
 
-  if (currentPoints < points) {
-    return false; // 积分不足，返回false
-  }
+  return await sql.begin(async (tx) => {
+    const rows = await tx`
+      UPDATE users SET points = points - ${amount}
+      WHERE user_id = ${userId} AND points >= ${amount}
+      RETURNING points
+    `;
+    if (rows.length === 0) return false;
 
-  await sql`
-    UPDATE users SET points = points - ${points} WHERE user_id = ${userId}
-  `;
+    await tx`
+      INSERT INTO point_deductions (user_id, amount, description)
+      VALUES (${userId}, ${amount}, ${description})
+    `;
+    return true;
+  });
+}
 
-  // 记录扣费历史
-  await sql`
-    INSERT INTO point_deductions (user_id, amount, description)
-    VALUES (${userId}, ${points}, ${description})
-  `;
+// 退还用户积分：加回余额并写一条「退回积分」记录（用于请求失败等场景）
+export async function refundUserPoints(userId: string, points: number, description: string) {
+  const amount = Math.round((Number(points) || 0) * 10000) / 10000;
+  if (!(amount > 0)) return;
 
-  return true; // 扣减成功，返回true
+  await sql.begin(async (tx) => {
+    await tx`
+      UPDATE users SET points = points + ${amount} WHERE user_id = ${userId}
+    `;
+    const desc = description.startsWith('退回积分') ? description : `退回积分：${description}`;
+    await tx`
+      INSERT INTO point_deductions (user_id, amount, description)
+      VALUES (${userId}, ${amount}, ${desc})
+    `;
+  });
 }
 
 // 获取用户的扣费历史
@@ -385,31 +403,31 @@ export async function getPendingRecharges() {
 }
 
 // 修复：只需要id一个参数，函数内部自己查recharge信息
+// 只有 pending 状态才能通过审核，事务内完成状态变更+加积分，重复点击/重复请求不会重复加分
 export async function approveRecharge(id: number) {
-  // 先查询这个recharge的信息
-  const recharge = await sql`
-    SELECT * FROM recharges WHERE id = ${id}
-  `;
-
-  if (recharge.length === 0) {
-    throw new Error('Recharge not found');
-  }
-
-  const { user_id, points } = recharge[0];
-
-  // 更新充值状态
-  await sql`
-    UPDATE recharges SET status = 'approved' WHERE id = ${id}
-  `;
-
-  // 给用户加积分
-  await updateUserPoints(user_id, points);
+  return await sql.begin(async (tx) => {
+    const rows = await tx`
+      UPDATE recharges SET status = 'approved'
+      WHERE id = ${id} AND status = 'pending'
+      RETURNING user_id, points
+    `;
+    if (rows.length === 0) {
+      const existing = await tx`SELECT status FROM recharges WHERE id = ${id}`;
+      if (existing.length === 0) throw new Error('Recharge not found');
+      return { alreadyProcessed: true, status: existing[0].status };
+    }
+    const { user_id, points } = rows[0];
+    await tx`
+      UPDATE users SET points = points + ${points} WHERE user_id = ${user_id}
+    `;
+    return { approved: true };
+  });
 }
 
-// 拒绝充值
+// 拒绝充值：仅 pending 状态可拒绝
 export async function rejectRecharge(id: number) {
   await sql`
-    UPDATE recharges SET status = 'rejected' WHERE id = ${id}
+    UPDATE recharges SET status = 'rejected' WHERE id = ${id} AND status = 'pending'
   `;
 }
 

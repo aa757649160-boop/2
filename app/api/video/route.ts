@@ -197,14 +197,20 @@ export async function POST(req: NextRequest) {
       const directVideoUrl = data.video_url || data.output || data.data?.output;
       if (directVideoUrl) {
         // doubao的同步模式，直接返回结果
-        await deductUserPoints(userId, price, description);
+        const paid = await deductUserPoints(userId, price, description);
+        if (!paid) {
+          return NextResponse.json({ error: `积分不足，需要 ${price} 积分` }, { status: 400 });
+        }
         return NextResponse.json({
           videoUrl: directVideoUrl,
         });
       }
       return NextResponse.json({ error: '获取任务ID失败' }, { status: 500 });
     }
-    await deductUserPoints(userId, price, description);
+    const paid = await deductUserPoints(userId, price, description);
+    if (!paid) {
+      return NextResponse.json({ error: `积分不足，需要 ${price} 积分` }, { status: 400 });
+    }
     // 登记任务，后续任务失败时由 /v2/videos/generations/{taskId} 自动退分
     try {
       await recordAsyncTask({ taskId, userId, points: price, kind: 'video', model });

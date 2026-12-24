@@ -206,18 +206,14 @@ export function getTierPrice(model: StudioImageModel, tier?: string | null): num
 }
 
 /**
- * 图片任务积分价格：与网页端 app/api/image/route.ts 完全同一套算法
- * - 普通接口：模型该档位单价 × 张数 + 参考图数 × 0.01
- * - 稳定接口：（模型该档位单价 + 参考图数 × 0.02）× 张数
+ * 图片任务积分价格：只按模型该档位单价 × 输出张数计费。
+ * 参考图只作为生成输入，不再按张数加收积分（与网页端 app/api/image/route.ts 一致）。
  */
-export function computeImageCost(model: StudioImageModel, referenceCount = 0, n = 1, tier?: string | null): number {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function computeImageCost(model: StudioImageModel, _referenceCount = 0, n = 1, tier?: string | null): number {
   const basePrice = getTierPrice(model, tier);
-  const refs = Math.max(0, Math.floor(Number(referenceCount) || 0));
   const count = Math.max(1, Math.floor(Number(n) || 1));
-  if (model.stable) {
-    return roundPrice((basePrice + refs * 0.02) * count);
-  }
-  return roundPrice(basePrice * count + refs * 0.01);
+  return roundPrice(basePrice * count);
 }
 
 let inferenceCache: StudioInferenceModel[] | null = null;

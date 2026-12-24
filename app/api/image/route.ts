@@ -134,15 +134,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: '查询积分失败，请稍后重试' });
     }
 
+    // 只按模型档位单价 × 出图张数计费：新增参考图不再额外加收积分
     const basePrice = MODEL_PRICING[model]?.input || 0;
-    let totalPrice: number;
-    if (isStableApi) {
-      const referenceExtra = referenceCount * 0.02;
-      totalPrice = (basePrice + referenceExtra) * effectiveN;
-    } else {
-      const referencePrice = referenceCount * 0.01;
-      totalPrice = basePrice * effectiveN + referencePrice;
-    }
+    const totalPrice = basePrice * effectiveN;
 
     if (userPoints < totalPrice) {
       return NextResponse.json({ error: `积分不足，需要${totalPrice.toFixed(2)}积分，当前${userPoints.toFixed(2)}` });
@@ -196,7 +190,10 @@ export async function POST(request: Request) {
       const upstreamTaskId = findTaskId(submitted.data);
       if (immediateUrls.length > 0 || upstreamTaskId) {
         const { deductUserPoints, recordAsyncTask } = await import('@/lib/db');
-        await deductUserPoints(userId, totalPrice, `绘图生成：${model}${isStableApi ? '（稳定接口）' : ''}`);
+        const paid = await deductUserPoints(userId, totalPrice, `绘图生成：${model}${isStableApi ? '（稳定接口）' : ''}`);
+        if (!paid) {
+          return NextResponse.json({ error: `积分不足，需要${totalPrice.toFixed(2)}积分` });
+        }
         if (immediateUrls.length > 0) {
           return NextResponse.json({ imageUrls: immediateUrls });
         }
@@ -244,7 +241,10 @@ export async function POST(request: Request) {
 
     const { deductUserPoints } = await import('@/lib/db');
     const description = `绘图生成：${model}${isStableApi ? '（稳定接口）' : ''}`;
-    await deductUserPoints(userId, totalPrice, description);
+    const paid = await deductUserPoints(userId, totalPrice, description);
+    if (!paid) {
+      return NextResponse.json({ error: `积分不足，需要${totalPrice.toFixed(2)}积分` });
+    }
 
     return NextResponse.json({ imageUrls });
   } catch (error: any) {

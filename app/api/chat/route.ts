@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { proxyStreamRequest } from '@/lib/api-proxy';
-import { getUserPoints, deductUserPoints } from '@/lib/db';
+import { getUserPoints, deductUserPoints, refundUserPoints } from '@/lib/db';
 import { MODEL_PRICING } from '@/lib/config';
 import { getSessionUserId } from '@/lib/session';
 
@@ -48,12 +48,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '积分不足，请先充值' }, { status: 402 });
     }
 
-    // 转发请求到API平台
-    const response = await proxyStreamRequest('/v1/chat/completions', {
-      messages,
-      model,
-      stream,
-    });
+    // 转发请求到API平台；上游失败时退还本次预扣积分，避免对话失败仍然扣费
+    let response;
+    try {
+      response = await proxyStreamRequest('/v1/chat/completions', {
+        messages,
+        model,
+        stream,
+      });
+    } catch (proxyError) {
+      await refundUserPoints(userId, estimatedPoints, `对话生成失败退款：${model}`);
+      throw proxyError;
+    }
 
     // 返回流式响应
     return new Response(response.body, {
