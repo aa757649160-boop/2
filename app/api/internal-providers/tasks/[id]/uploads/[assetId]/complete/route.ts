@@ -16,10 +16,13 @@ export async function POST(_request: NextRequest, { params }: { params: { id: st
 
     const upload = await getUploadByAsset(params.id, params.assetId);
     if (!upload || upload.user_id !== userId) return jsonError('参考图不存在', 404, 'ASSET_NOT_FOUND');
-    if (!upload.uploaded) return jsonError('参考图尚未上传完成', 400, 'UPLOAD_NOT_READY');
+    if (upload.completed) {
+      return NextResponse.json({ ok: true, assetId: params.assetId, completed: true });
+    }
 
     const done = await completeUpload(params.id, params.assetId);
-    return NextResponse.json({ ok: true, assetId: params.assetId, completed: Boolean(done?.completed) });
+    if (!done) return jsonError('参考图尚未上传完成', 400, 'UPLOAD_NOT_READY');
+    return NextResponse.json({ ok: true, assetId: params.assetId, completed: Boolean(done.completed) });
   } catch (error: any) {
     console.error('[studio] complete upload error:', error?.message || error);
     return jsonError('确认上传失败，请稍后重试', 500, 'COMPLETE_FAILED');

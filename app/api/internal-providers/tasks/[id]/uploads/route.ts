@@ -6,11 +6,20 @@ import { getPublicOrigin, jsonError } from '@/lib/studio/http';
 
 export const dynamic = 'force-dynamic';
 
+const DEFAULT_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
+const DEFAULT_UPLOAD_CHUNK_BYTES = 3 * 1024 * 1024;
+
 function getUploadMaxBytes(): number {
   const raw = Number(process.env.STUDIO_UPLOAD_MAX_BYTES || 0);
-  // Vercel Serverless 单次请求体上限约 4.5MB，默认留出余量给 base64 外的 JSON 包装
-  if (Number.isFinite(raw) && raw >= 100 * 1024) return Math.min(raw, 4 * 1024 * 1024);
-  return 3500000;
+  // 旧版本曾建议把上限设为 3.5MB~4MB；忽略旧的小值，默认允许 20MB 原图，由分片上传绕开 Vercel 单次 4.5MB 请求体限制
+  if (Number.isFinite(raw) && raw > 4 * 1024 * 1024) return Math.min(Math.floor(raw), DEFAULT_UPLOAD_MAX_BYTES);
+  return DEFAULT_UPLOAD_MAX_BYTES;
+}
+
+function getUploadChunkBytes(): number {
+  const raw = Number(process.env.STUDIO_UPLOAD_CHUNK_BYTES || 0);
+  if (Number.isFinite(raw) && raw >= 512 * 1024) return Math.min(Math.floor(raw), 4 * 1024 * 1024);
+  return DEFAULT_UPLOAD_CHUNK_BYTES;
 }
 
 /**
@@ -48,9 +57,11 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     });
 
     const origin = getPublicOrigin(request);
+    const chunkSize = getUploadChunkBytes();
     return NextResponse.json({
       uploadUrl: `${origin}/api/internal-providers/uploads/${uploadToken}`,
       maxBytes,
+      chunkSize,
       assetId,
     });
   } catch (error: any) {

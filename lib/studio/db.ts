@@ -85,6 +85,18 @@ async function initStudioTables() {
     CREATE INDEX IF NOT EXISTS studio_uploads_task_idx
     ON studio_uploads (task_id)
   `;
+
+  // 大图分片上传（每片不超过 Vercel 单次请求体限制，complete 后由服务端拼接）
+  await sql`
+    CREATE TABLE IF NOT EXISTS studio_upload_chunks (
+      asset_id TEXT NOT NULL,
+      part_index INTEGER NOT NULL,
+      bytes BYTEA NOT NULL,
+      byte_length INTEGER NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (asset_id, part_index)
+    )
+  `;
 }
 
 export type StudioUserRow = {
@@ -292,6 +304,29 @@ export async function saveUploadBytes(token: string, bytes: Buffer): Promise<Stu
   return rows[0] || null;
 }
 
+export async function saveUploadChunk(assetId: string, partIndex: number, bytes: Buffer): Promise<{ totalBytes: number }> {
+  await ensureStudioTables();
+  await sql`
+    INSERT INTO studio_upload_chunks (asset_id, part_index, bytes, byte_length)
+    VALUES (${assetId}, ${partIndex}, ${bytes}, ${bytes.length})
+    ON CONFLICT (asset_id, part_index)
+    DO UPDATE SET bytes = EXCLUDED.bytes, byte_length = EXCLUDED.byte_length, created_at = NOW()
+  `;
+  const rows = await sql<{ total: number }[]>`
+    SELECT COALESCE(SUM(byte_length), 0)::int AS total
+    FROM studio_upload_chunks
+    WHERE asset_id = ${assetId}
+  `;
+  return { totalBytes: Number(rows[0]?.total) || 0 };
+}
+
+export async function deleteUploadChunk(assetId: string, partIndex: number): Promise<void> {
+  await ensureStudioTables();
+  await sql`
+    DELETE FROM studio_upload_chunks WHERE asset_id = ${assetId} AND part_index = ${partIndex}
+  `;
+}
+
 export async function getUploadByAsset(taskId: string, assetId: string): Promise<StudioUploadRow | null> {
   await ensureStudioTables();
   const rows = await sql<StudioUploadRow[]>`
@@ -305,20 +340,46 @@ export async function getUploadByAsset(taskId: string, assetId: string): Promise
 export async function completeUpload(taskId: string, assetId: string): Promise<StudioUploadRow | null> {
   await ensureStudioTables();
   const rows = await sql<StudioUploadRow[]>`
-    UPDATE studio_uploads SET completed = true
-    WHERE task_id = ${taskId} AND asset_id = ${assetId} AND uploaded = true
-    RETURNING *
+    UPDATE studio_uploads u
+    SET uploaded = true,
+        completed = true,
+        uploaded_at = COALESCE(u.uploaded_at, NOW())
+    WHERE u.task_id = ${taskId}
+      AND u.asset_id = ${assetId}
+      AND (
+        u.bytes IS NOT NULL
+        OR EXISTS (SELECT 1 FROM studio_upload_chunks c WHERE c.asset_id = u.asset_id AND c.byte_length > 0)
+      )
+    RETURNING u.*
   `;
   return rows[0] || null;
 }
 
 export async function getTaskUploads(taskId: string): Promise<StudioUploadRow[]> {
   await ensureStudioTables();
-  return await sql<StudioUploadRow[]>`
+  const rows = await sql<StudioUploadRow[]>`
     SELECT * FROM studio_uploads
-    WHERE task_id = ${taskId} AND uploaded = true AND completed = true AND bytes IS NOT NULL
+    WHERE task_id = ${taskId} AND uploaded = true AND completed = true
     ORDER BY created_at ASC, asset_id ASC
   `;
+  const out: StudioUploadRow[] = [];
+  for (const row of rows) {
+    if (row.bytes && row.bytes.length > 0) {
+      out.push(row);
+      continue;
+    }
+    const chunks = await sql<{ bytes: Buffer }[]>`
+      SELECT bytes FROM studio_upload_chunks
+      WHERE asset_id = ${row.asset_id}
+      ORDER BY part_index ASC
+    `;
+    if (!chunks.length) continue;
+    const buffers = chunks.map((c) => Buffer.from(c.bytes));
+    const total = buffers.reduce((sum, b) => sum + b.length, 0);
+    if (total <= 0) continue;
+    out.push({ ...row, bytes: Buffer.concat(buffers, total) });
+  }
+  return out;
 }
 
 // ---------------- 积分（与网站共用 users.points、point_deductions） ----------------
