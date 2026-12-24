@@ -479,7 +479,7 @@ export async function markTaskSucceeded(taskId: string, imageUrls: string[]): Pr
   const rows = await sql<StudioTaskRow[]>`
     UPDATE studio_tasks
     SET status = 'succeeded',
-        result_images = ${JSON.stringify(imageUrls)}::jsonb,
+        result_images = ${sql.json(imageUrls)},
         completed_at = COALESCE(completed_at, NOW()),
         updated_at = NOW(),
         error_message = NULL,
