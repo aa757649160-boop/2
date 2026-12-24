@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSessionUserId } from '@/lib/session';
 import { getUserRow } from '@/lib/studio/db';
 import { jsonError } from '@/lib/studio/http';
-import { getAssistantDefaultKey } from '@/lib/studio/huihui';
+import { getAssistantDefaultKey } from '@/lib/studio/assistant';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +36,7 @@ export async function GET() {
       hints: false,
     });
   } catch (error: any) {
-    console.error('[huihui] status error:', error?.message || error);
-    return NextResponse.json({ error: '暂时无法读取小卷状态', code: 'HUIHUI_STATUS' }, { status: 503 });
+    console.error('[assistant] status error:', error?.message || error);
+    return NextResponse.json({ error: '暂时无法读取小卷状态', code: 'ASSISTANT_STATUS' }, { status: 503 });
   }
 }

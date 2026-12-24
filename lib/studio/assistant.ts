@@ -3,11 +3,11 @@ import { getChatTargets } from './upstream';
 
 /**
  * 云卷studio「小卷」内置助手服务端：
- * 桌面端/PS 插件走 /api/internal-providers/huihui/status 与 /turn，
+ * 桌面端/PS 插件走 /api/internal-providers/assistant/status 与 /turn，
  * 这里用网站的上游对话模型生成严格 JSON 计划，并按实际 Token 用量扣网站积分。
  */
 
-export class HuihuiUnavailableError extends Error {}
+export class AssistantUnavailableError extends Error {}
 
 const SIMPLE_OPS = new Set([
   'deselect', 'selectAll', 'subject', 'invert', 'duplicate', 'newLayer', 'hide', 'show',
@@ -65,7 +65,7 @@ export function getAssistantDefaultKey(): { key: string | null; adaptive: boolea
 
 function candidates(): string[] {
   const all = getInferenceModels().map((m) => m.id);
-  const env = String(process.env.HUIHUI_MODEL || '').trim();
+  const env = String(process.env.ASSISTANT_MODEL || '').trim();
   const list = [env, ...PREFERRED_MODELS, ...all].filter(Boolean) as string[];
   return Array.from(new Set(list)).filter((id) => !!getInferenceModel(id)).slice(0, 5);
 }
@@ -163,7 +163,7 @@ function extractContent(data: any): string {
 
 async function callUpstreamChat(body: any): Promise<{ model: string; content: string; usage: any; promptText: string; imageCount: number }> {
   const targets = getChatTargets();
-  if (!targets.length) throw new HuihuiUnavailableError('NO_UPSTREAM');
+  if (!targets.length) throw new AssistantUnavailableError('NO_UPSTREAM');
 
   const { messages, promptText, imageCount } = buildMessages(body);
   const deadline = Date.now() + 42000;
@@ -189,26 +189,26 @@ async function callUpstreamChat(body: any): Promise<{ model: string; content: st
         if (!res.ok) {
           const detail = await res.text().catch(() => '');
           lastError = `${target.kind}/${model}/${res.status}: ${detail.slice(0, 180)}`;
-          console.warn('[huihui] upstream failed:', target.kind, model, res.status);
+          console.warn('[assistant] upstream failed:', target.kind, model, res.status);
           continue;
         }
         const data: any = await res.json().catch(() => null);
         const content = extractContent(data);
         if (!content) {
           lastError = `${target.kind}/${model}: empty content`;
-          console.warn('[huihui] upstream empty content:', target.kind, model);
+          console.warn('[assistant] upstream empty content:', target.kind, model);
           continue;
         }
         return { model, content, usage: data?.usage || {}, promptText, imageCount };
       } catch (err: any) {
         clearTimeout(timer);
         lastError = `${target.kind}/${model}: ${err?.name === 'AbortError' ? 'timeout' : err?.message || err}`;
-        console.warn('[huihui] upstream error:', target.kind, model, err?.name || err?.message || err);
+        console.warn('[assistant] upstream error:', target.kind, model, err?.name || err?.message || err);
       }
     }
   }
-  console.error('[huihui] all upstream attempts failed:', lastError);
-  throw new HuihuiUnavailableError(lastError || 'UPSTREAM_FAILED');
+  console.error('[assistant] all upstream attempts failed:', lastError);
+  throw new AssistantUnavailableError(lastError || 'UPSTREAM_FAILED');
 }
 
 function parseJsonObject(text: string): any | null {
@@ -340,7 +340,7 @@ function normalizeTurn(raw: any, body: any, fallbackText: string): any {
   return { action: 'plan', steps };
 }
 
-export async function runHuihuiTurn(userId: string, body: any): Promise<{ status: number; payload: any }> {
+export async function runAssistantTurn(userId: string, body: any): Promise<{ status: number; payload: any }> {
   if (!body || typeof body !== 'object' || body.kind !== 'chat' || typeof body.text !== 'string' || !body.text.trim()) {
     return { status: 400, payload: { error: '请求格式错误', code: 'BAD_REQUEST' } };
   }
@@ -356,7 +356,7 @@ export async function runHuihuiTurn(userId: string, body: any): Promise<{ status
   try {
     userRow = await getUserRow(userId);
   } catch (err: any) {
-    console.warn('[huihui] get user failed:', err?.message || err);
+    console.warn('[assistant] get user failed:', err?.message || err);
   }
   const before = Number(userRow?.points) || 0;
   if (!(before > 0)) {
@@ -367,7 +367,7 @@ export async function runHuihuiTurn(userId: string, body: any): Promise<{ status
   try {
     result = await callUpstreamChat(body);
   } catch (err: any) {
-    return { status: 503, payload: { error: '小卷服务暂不可用，请稍后重试', code: 'HUIHUI_UNAVAILABLE' } };
+    return { status: 503, payload: { error: '小卷服务暂不可用，请稍后重试', code: 'ASSISTANT_UNAVAILABLE' } };
   }
 
   let raw = parseJsonObject(result.content);
