@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getSessionUserId } from '@/lib/session';
 import { createStudioTask, listStudioTasks } from '@/lib/studio/db';
-import { getImageModel } from '@/lib/studio/models';
+import { normalizeTier, resolveImageModelRequest, resolveSelectedTier } from '@/lib/studio/models';
 import { jsonError, parseBoolean, publicTask } from '@/lib/studio/http';
 
 export const dynamic = 'force-dynamic';
@@ -21,14 +21,21 @@ export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== 'object') return jsonError('请求格式错误', 400, 'BAD_REQUEST');
 
-    const modelId = String(body.modelId || body.model || '').trim();
+    const rawModelId = String(body.modelId || body.model || '').trim();
     const prompt = String(body.prompt || '').trim();
-    if (!modelId) return jsonError('缺少模型 ID', 400, 'MODEL_REQUIRED');
+    if (!rawModelId) return jsonError('缺少模型 ID', 400, 'MODEL_REQUIRED');
     if (!prompt) return jsonError('请输入提示词', 400, 'PROMPT_REQUIRED');
     if (prompt.length > 4000) return jsonError('提示词过长', 400, 'PROMPT_TOO_LONG');
 
-    const model = getImageModel(modelId);
-    if (!model) return jsonError('该模型暂不可用，请更新模型列表后重试', 400, 'MODEL_NOT_FOUND');
+    const resolved = resolveImageModelRequest(rawModelId);
+    if (!resolved) return jsonError('该模型暂不可用，请更新模型列表后重试', 400, 'MODEL_NOT_FOUND');
+    const model = resolved.model;
+
+    // 分辨率档位：桌面端「尺寸」下拉传入 sizeTier（1K/2K/4K/8K）；兼容旧格式模型名里的档位后缀
+    const selectedTier = resolveSelectedTier(
+      model,
+      normalizeTier(model, body.sizeTier) || resolved.legacyTier || model.tier
+    );
 
     let clientRequestId = String(body.clientRequestId || '').trim();
     if (!clientRequestId) clientRequestId = crypto.randomUUID();
@@ -36,7 +43,7 @@ export async function POST(request: NextRequest) {
     const params: Record<string, any> = {
       ratio: typeof body.ratio === 'string' ? body.ratio : null,
       size: typeof body.size === 'string' ? body.size : null,
-      sizeTier: typeof body.sizeTier === 'string' ? body.sizeTier : null,
+      sizeTier: selectedTier,
       quality: typeof body.quality === 'string' ? body.quality : null,
       background: typeof body.background === 'string' ? body.background : null,
       stylize: body.stylize ?? null,
@@ -50,7 +57,8 @@ export async function POST(request: NextRequest) {
       id: `st_${crypto.randomUUID().replace(/-/g, '')}`,
       userId,
       clientRequestId,
-      modelId,
+      // 统一存系列名，不再把档位写进 model_id
+      modelId: model.id,
       prompt,
       params,
     });

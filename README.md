@@ -122,7 +122,7 @@ npm run dev
 
 - 账号：与网站共用 `users` 表（邮箱 + 密码），登录态与网页端通用，支持「保持登录」90 天设备凭据
 - 积分：与网站共用 `users.points`，绘图任务提交时原子扣分，失败/超时自动退回；流水写入 `point_deductions`，网站和桌面端看到的是同一份积分
-- 模型：`/api/internal-providers/models` 直接从 `lib/config.ts` 的 `IMAGE_MODELS` + `MODEL_PRICING` 自动生成（当前 31 个生图模型），`/api/internal-providers/inference/models` 来自 `CHAT_MODELS`（6 个对话模型）；以后在网站加模型/调价，桌面端自动同步
+- 模型：`/api/internal-providers/models` 直接从 `lib/config.ts` 的 `IMAGE_MODELS` + `MODEL_PRICING` 自动生成（10 个生图系列，同系列 1K/2K/4K/8K 合并为一个模型，分辨率在桌面端「尺寸」下拉选择，价格按档位走 `BY_RESOLUTION`），比例列表含「自动」（有参考图时按参考图宽高比自适应出图）；`/api/internal-providers/inference/models` 来自 `CHAT_MODELS`（6 个对话模型）；以后在网站加模型/调价，桌面端自动同步
 - 上游：复用网站已有的 `MAIN_API / BACKUP_API / STABLE_API`（comfly / grsa），不新增任何中转站或依赖
 - 参考图上传：默认存 Vercel Postgres（`studio_uploads` 表，单图上限 3.5MB，可用 `STUDIO_UPLOAD_MAX_BYTES` 调整），桌面端上传前会自动压缩
 

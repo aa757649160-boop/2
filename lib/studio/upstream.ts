@@ -164,13 +164,16 @@ export function buildUpstreamImageBody(input: {
   prompt: string;
   params: Record<string, any>;
   imageDataUrls: string[];
+  referenceAspect?: string | null;
   n?: number;
 }) {
-  const { model, prompt, params, imageDataUrls } = input;
+  const { model, prompt, params, imageDataUrls, referenceAspect } = input;
   const upstreamModel = resolveUpstreamImageModel(model);
   const tier = String(model.tier || '1k').toLowerCase();
+  // 比例优先级：用户明确选择的比例 → 自动模式按参考图比例 → 按桌面端传入的像素尺寸推算 → 1:1
   const aspect =
     normalizeAspect(typeof params.ratio === 'string' ? params.ratio : null) ||
+    normalizeAspect(typeof referenceAspect === 'string' ? referenceAspect : null) ||
     aspectFromSize(typeof params.size === 'string' ? params.size : null) ||
     '1:1';
   const size = fitSizeForAspect(tier, aspect, 3840);
@@ -216,6 +219,7 @@ export async function submitUpstreamImageTask(input: {
   prompt: string;
   params: Record<string, any>;
   imageDataUrls: string[];
+  referenceAspect?: string | null;
 }): Promise<SubmitImageResult> {
   const targets = getImageTargets(input.model);
   if (targets.length === 0) {

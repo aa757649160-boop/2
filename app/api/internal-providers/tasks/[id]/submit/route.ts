@@ -12,6 +12,8 @@ import {
 import { computeImageCost, getImageModel, resolveSelectedTier } from '@/lib/studio/models';
 import { jsonError, publicTask } from '@/lib/studio/http';
 import { submitUpstreamImageTask } from '@/lib/studio/upstream';
+import { readImageSize } from '@/lib/studio/image-size';
+import { nearestAspect } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -51,9 +53,20 @@ export async function POST(_request: NextRequest, { params }: { params: { id: st
       .map((u) => `data:${u.mime_type || 'image/png'};base64,${Buffer.from(u.bytes as Buffer).toString('base64')}`);
 
     const paramsObj = { ...(existing.params || {}) };
+    // 分辨率档位以任务参数里的 sizeTier 为准（1K/2K/4K/8K），决定计费单价与上游 image_size
     const selectedTier = resolveSelectedTier(model, paramsObj.sizeTier || model.tier);
-    const cost = computeImageCost(model, imageDataUrls.length, 1);
-    const description = `绘图生成：${existing.model_id}`;
+    // 「比例：自动」时按第一张参考图（主图）的宽高比自适应输出比例
+    let referenceAspect: string | null = null;
+    for (const upload of uploads) {
+      const size = readImageSize(upload.bytes);
+      if (size) {
+        referenceAspect = nearestAspect(size.width / size.height);
+        break;
+      }
+    }
+
+    const cost = computeImageCost(model, imageDataUrls.length, 1, selectedTier);
+    const description = `绘图生成：${existing.model_id}（${selectedTier}）`;
 
     // 原子：抢占任务 + 扣分（防止重复提交重复扣费）
     const claim = await claimTaskAndDeduct({ taskId, userId, amount: cost, description });
@@ -71,6 +84,7 @@ export async function POST(_request: NextRequest, { params }: { params: { id: st
       prompt: existing.prompt,
       params: { ...paramsObj, sizeTier: selectedTier },
       imageDataUrls,
+      referenceAspect,
     });
 
     if (!submitted.ok) {
