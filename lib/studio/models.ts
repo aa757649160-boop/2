@@ -23,6 +23,8 @@ export type StudioImageModel = {
   stable: boolean;
   upstreamModel: string;
   apiFormat: 'openai';
+  /** 小卷助手/PS 插件按协议筛选内置修图模型：gemini（香蕉系列）或 openai_image（GPT Image 系列） */
+  protocol: 'openai_image' | 'gemini';
   sizes: string[];
   resolutions: string[];
   pricing: { mode: 'BY_RESOLUTION'; prices: Record<string, number> };
@@ -137,6 +139,7 @@ export function getImageModels(): StudioImageModel[] {
       stable,
       upstreamModel,
       apiFormat: 'openai',
+      protocol: /nano-banana|gemini/i.test(family) ? 'gemini' : 'openai_image',
       sizes: tiers,
       resolutions: tiers,
       pricing: { mode: 'BY_RESOLUTION', prices },
