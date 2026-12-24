@@ -1,0 +1,103 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUserId } from '@/lib/session';
+import {
+  claimTaskAndDeduct,
+  getStudioTask,
+  getTaskUploads,
+  markTaskQueued,
+  markTaskFailed,
+  markTaskSucceeded,
+  refundStudioTask,
+} from '@/lib/studio/db';
+import { computeImageCost, getImageModel, resolveSelectedTier } from '@/lib/studio/models';
+import { jsonError, publicTask } from '@/lib/studio/http';
+import { submitUpstreamImageTask } from '@/lib/studio/upstream';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+const MAX_REFERENCE_IMAGES = 4;
+
+/**
+ * 扣积分并发起上游生图：POST /api/internal-providers/tasks/:id/submit
+ * 流程：抢占任务 → 原子扣分 → 提交上游 → 保存上游任务ID（queued）或立即成功/失败退分
+ */
+export async function POST(_request: NextRequest, { params }: { params: { id: string } }) {
+  try {
+    const userId = getSessionUserId();
+    if (!userId) return jsonError('请先登录云卷账号', 401, 'UNAUTHORIZED');
+
+    const taskId = params?.id;
+    const existing = await getStudioTask(taskId);
+    if (!existing || existing.user_id !== userId) return jsonError('任务不存在', 404, 'TASK_NOT_FOUND');
+
+    if (existing.status !== 'awaiting_upload') {
+      if (existing.status === 'failed' && existing.error_message) {
+        return jsonError(existing.error_message, 402, 'TASK_FAILED');
+      }
+      // 幂等：已提交过直接返回当前任务
+      return NextResponse.json({ task: publicTask(existing) });
+    }
+
+    const model = getImageModel(existing.model_id);
+    if (!model) {
+      const failed = await markTaskFailed(taskId, '该模型已下线，请重新选择模型', 'MODEL_NOT_FOUND');
+      return NextResponse.json({ task: publicTask(failed || existing) });
+    }
+
+    const uploads = (await getTaskUploads(taskId)).slice(0, MAX_REFERENCE_IMAGES);
+    const imageDataUrls = uploads
+      .filter((u) => u.bytes && u.bytes.length > 0)
+      .map((u) => `data:${u.mime_type || 'image/png'};base64,${Buffer.from(u.bytes as Buffer).toString('base64')}`);
+
+    const paramsObj = { ...(existing.params || {}) };
+    const selectedTier = resolveSelectedTier(model, paramsObj.sizeTier || model.tier);
+    const cost = computeImageCost(model, imageDataUrls.length, 1);
+    const description = `绘图生成：${existing.model_id}`;
+
+    // 原子：抢占任务 + 扣分（防止重复提交重复扣费）
+    const claim = await claimTaskAndDeduct({ taskId, userId, amount: cost, description });
+    if (claim.state === 'not_found') return jsonError('任务不存在', 404, 'TASK_NOT_FOUND');
+    if (claim.state === 'insufficient') {
+      return jsonError(`积分不足，本次需要 ${cost} 积分，当前余额 ${claim.balance} 积分`, 402, 'INSUFFICIENT_POINTS');
+    }
+    if (claim.state === 'already') {
+      return NextResponse.json({ task: publicTask(claim.task) });
+    }
+
+    // 提交上游
+    const submitted = await submitUpstreamImageTask({
+      model: { ...model, tier: selectedTier } as typeof model,
+      prompt: existing.prompt,
+      params: { ...paramsObj, sizeTier: selectedTier },
+      imageDataUrls,
+    });
+
+    if (!submitted.ok) {
+      const { task } = await refundStudioTask(taskId, submitted.error || '上游服务暂时不可用');
+      return NextResponse.json({ task: publicTask(task || claim.task) });
+    }
+
+    if (submitted.taskId) {
+      const queued = await markTaskQueued({
+        taskId,
+        upstreamTaskId: submitted.taskId,
+        upstreamBaseUrl: submitted.target.baseUrl,
+        upstreamKeyKind: submitted.target.kind,
+      });
+      return NextResponse.json({ task: publicTask(queued || claim.task) });
+    }
+
+    // 上游同步直接返回了图片
+    if (submitted.images.length > 0) {
+      const done = await markTaskSucceeded(taskId, submitted.images);
+      return NextResponse.json({ task: publicTask(done || claim.task) });
+    }
+
+    const { task } = await refundStudioTask(taskId, '上游未返回任务 ID');
+    return NextResponse.json({ task: publicTask(task || claim.task) });
+  } catch (error: any) {
+    console.error('[studio] submit task error:', error?.message || error);
+    return jsonError('提交任务失败，请稍后重试', 500, 'SUBMIT_FAILED');
+  }
+}

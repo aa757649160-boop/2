@@ -115,3 +115,28 @@ npm run dev
 - 图床线路：`cloudflareimg.cdn.sn`（CloudFlare-海外，供境外主上游下载参考图）
 - HTML 缓存策略：`no-store`（避免 EdgeOne/CDN 缓存旧版本导致前端加载旧代码）
 - 部署触发标记：2026-10-27，用于强制刷新 Vercel CDN 旧缓存
+
+## 云卷studio 兼容层
+
+本仓库内置了「云卷studio」桌面应用 / PS 插件的后端兼容接口，桌面端直接用**本网站账号和密码**登录即可：
+
+- 账号：与网站共用 `users` 表（邮箱 + 密码），登录态与网页端通用，支持「保持登录」90 天设备凭据
+- 积分：与网站共用 `users.points`，绘图任务提交时原子扣分，失败/超时自动退回；流水写入 `point_deductions`，网站和桌面端看到的是同一份积分
+- 模型：`/api/internal-providers/models` 直接从 `lib/config.ts` 的 `IMAGE_MODELS` + `MODEL_PRICING` 自动生成（当前 31 个生图模型），`/api/internal-providers/inference/models` 来自 `CHAT_MODELS`（6 个对话模型）；以后在网站加模型/调价，桌面端自动同步
+- 上游：复用网站已有的 `MAIN_API / BACKUP_API / STABLE_API`（comfly / grsa），不新增任何中转站或依赖
+- 参考图上传：默认存 Vercel Postgres（`studio_uploads` 表，单图上限 3.5MB，可用 `STUDIO_UPLOAD_MAX_BYTES` 调整），桌面端上传前会自动压缩
+
+主要接口：
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/auth/login` | 网站登录（新增返回 `user`，勾选保持登录时返回 `deviceCredential`） |
+| `GET /api/auth/me` / `POST /api/auth/device/refresh` / `POST /api/auth/logout` | 登录态校验、设备凭据续登、退出 |
+| `GET /api/points/me` / `GET /api/points/transactions` | 积分余额与流水 |
+| `GET /api/internal-providers/models` / `inference/models` | 生图 / 对话模型目录 |
+| `POST /api/internal-providers/tasks`、`GET .../tasks/:id` | 创建 / 轮询生图任务 |
+| `.../tasks/:id/uploads`、`PUT /api/internal-providers/uploads/:token`、`.../uploads/:assetId/complete` | 参考图上传三步 |
+| `POST .../tasks/:id/submit` | 扣分并提交上游生成 |
+| `POST /api/internal-providers/inference/chat/completions` | 小卷助手 / 对话（按 Token 扣积分） |
+
+部署：推送到 GitHub 后 Vercel 自动部署即可生效，无需新增环境变量或数据库表（首次调用时自动创建 `studio_*` 表）。
