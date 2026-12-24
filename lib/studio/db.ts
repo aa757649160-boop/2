@@ -350,7 +350,7 @@ export async function completeUpload(taskId: string, assetId: string): Promise<S
         u.bytes IS NOT NULL
         OR EXISTS (SELECT 1 FROM studio_upload_chunks c WHERE c.asset_id = u.asset_id AND c.byte_length > 0)
       )
-    RETURNING u.*
+    RETURNING *
   `;
   return rows[0] || null;
 }
