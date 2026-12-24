@@ -8,6 +8,14 @@ import { jsonError, parseBoolean, publicTask } from '@/lib/studio/http';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
+/** 从桌面端追加的拆层提示中解析期望层数（兼容旧版客户端只发 prompt 的情况） */
+function parseLayerCount(prompt: string): number | null {
+  const m = String(prompt || '').match(/请将场景拆分为最多\s*(\d+)\s*个独立的\s*PNG\s*图层/);
+  if (!m) return null;
+  const n = Math.round(Number(m[1]));
+  return Number.isFinite(n) && n >= 2 ? Math.min(6, n) : null;
+}
+
 /**
  * 云卷studio 生图任务：
  * POST /api/internal-providers/tasks  创建任务（awaiting_upload）
@@ -40,6 +48,13 @@ export async function POST(request: NextRequest) {
     let clientRequestId = String(body.clientRequestId || '').trim();
     if (!clientRequestId) clientRequestId = crypto.randomUUID();
 
+    // 分层 PSD：仅支持 rasterLayers 的模型（香蕉 3）生效，层数限制 2–6 层
+    const requestedLayers = Math.round(Number(body.layerCount) || parseLayerCount(prompt) || 0);
+    const layerCount =
+      model.capabilities.rasterLayers && requestedLayers >= 2
+        ? Math.max(2, Math.min(6, requestedLayers))
+        : null;
+
     const params: Record<string, any> = {
       ratio: typeof body.ratio === 'string' ? body.ratio : null,
       size: typeof body.size === 'string' ? body.size : null,
@@ -49,6 +64,7 @@ export async function POST(request: NextRequest) {
       stylize: body.stylize ?? null,
       referenceStrength: body.referenceStrength ?? null,
       n: Number(body.n) > 0 ? Math.min(4, Number(body.n)) : 1,
+      layerCount,
       workbench: parseBoolean(body.workbench, true),
       sources: Array.isArray(body.sources) ? body.sources.slice(0, 8) : undefined,
     };

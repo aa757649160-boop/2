@@ -20,6 +20,17 @@ export const maxDuration = 60;
 
 const MAX_REFERENCE_IMAGES = 4;
 
+/** 分层 PSD 层数：优先取创建任务时保存的 layerCount，兼容从拆层提示解析 */
+function resolveLayerCount(model: any, params: Record<string, any>, prompt: string): number | null {
+  if (!model?.capabilities?.rasterLayers) return null;
+  let n = Math.round(Number(params?.layerCount) || 0);
+  if (!(n >= 2)) {
+    const m = String(prompt || '').match(/请将场景拆分为最多\s*(\d+)\s*个独立的\s*PNG\s*图层/);
+    n = m ? Math.round(Number(m[1])) : 0;
+  }
+  return n >= 2 ? Math.max(2, Math.min(6, n)) : null;
+}
+
 /**
  * 扣积分并发起上游生图：POST /api/internal-providers/tasks/:id/submit
  * 流程：抢占任务 → 原子扣分 → 提交上游 → 保存上游任务ID（queued）或立即成功/失败退分
@@ -78,6 +89,9 @@ export async function POST(_request: NextRequest, { params }: { params: { id: st
       return NextResponse.json({ task: publicTask(claim.task) });
     }
 
+    // 分层 PSD：香蕉 3 一次提交返回多张图层 PNG，由桌面端组装 PSD（按一次提交计费）
+    const layerCount = resolveLayerCount(model, paramsObj, existing.prompt);
+
     // 提交上游
     const submitted = await submitUpstreamImageTask({
       model: { ...model, tier: selectedTier } as typeof model,
@@ -85,6 +99,7 @@ export async function POST(_request: NextRequest, { params }: { params: { id: st
       params: { ...paramsObj, sizeTier: selectedTier },
       imageDataUrls,
       referenceAspect,
+      layerCount: layerCount || undefined,
     });
 
     if (!submitted.ok) {

@@ -166,6 +166,8 @@ export function buildUpstreamImageBody(input: {
   imageDataUrls: string[];
   referenceAspect?: string | null;
   n?: number;
+  /** 分层 PSD 模式：要求上游一次返回多张独立图层 PNG（2–6 张），优先级高于参考图限制 */
+  layerCount?: number;
 }) {
   const { model, prompt, params, imageDataUrls, referenceAspect } = input;
   const upstreamModel = resolveUpstreamImageModel(model);
@@ -177,7 +179,13 @@ export function buildUpstreamImageBody(input: {
     aspectFromSize(typeof params.size === 'string' ? params.size : null) ||
     '1:1';
   const size = fitSizeForAspect(tier, aspect, 3840);
-  const effectiveN = imageDataUrls.length > 1 ? 1 : Math.max(1, Math.min(4, Number(input.n) || 1));
+  const requestedLayers = Math.round(Number(input.layerCount) || 0);
+  const effectiveN =
+    requestedLayers >= 2
+      ? Math.max(2, Math.min(6, requestedLayers))
+      : imageDataUrls.length > 1
+        ? 1
+        : Math.max(1, Math.min(4, Number(input.n) || 1));
 
   const body: Record<string, any> = {
     model: upstreamModel,
@@ -220,6 +228,7 @@ export async function submitUpstreamImageTask(input: {
   params: Record<string, any>;
   imageDataUrls: string[];
   referenceAspect?: string | null;
+  layerCount?: number;
 }): Promise<SubmitImageResult> {
   const targets = getImageTargets(input.model);
   if (targets.length === 0) {

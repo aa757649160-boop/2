@@ -31,6 +31,8 @@ export type StudioImageModel = {
     sizes: string[];
     referenceImages: boolean;
     maxReferenceImages: number;
+    /** 是否支持「普通图片 / 分层 PSD」输出（仅香蕉 3 支持一次返回多张图层图） */
+    rasterLayers?: boolean;
   };
   description: string;
   badge?: string;
@@ -143,6 +145,7 @@ export function getImageModels(): StudioImageModel[] {
         sizes: tiers,
         referenceImages: true,
         maxReferenceImages: 8,
+        rasterLayers: /^(?:gemini-)?nano-banana-3$/i.test(familyBase(family)),
       },
       description: `${displayBase}${stable ? ' · 稳定线路' : ''} · 支持 ${tiers.join('/')} · 积分：${priceText}${info.note ? ' · ' + info.note : ''}`,
       badge: stable ? '稳定' : undefined,
