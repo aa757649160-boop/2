@@ -10,8 +10,7 @@ export const globalAnnouncement = {
     "✅ 付款后上传付款截图，充值申请提交后请等待管理员审核，审核成功后积分到账",
     "👋 最新支持gpt-image-2.6,香蕉3，psd分层使用桌面版插件",
     "💳 视频支持谷歌veo-3.1和seedance2.0",
-    "⏳ 最新桌面版PS插件下载地址：https://pan.baidu.com/s/1XJkWDyKB",
-    "sqEoCsXOC15P3w?pwd=t28y 提取码: t28y ",
+    "⏳ 均为原始未掺水模型",
     "⚡ 如需学习comfyui工作流出图和本地模型使用方法或有功能提议请联系管理员",
     "📞 如有问题联系管理员（微信：aa757649160）"
   ],
